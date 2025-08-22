@@ -1,8 +1,8 @@
 from flask import render_template , Flask , request , Response
 from prometheus_client import Counter , generate_latest
-from flipkart.data_ingestion import DataIngester
-from flipkart.rag_chain import RAGChainBuilder
-from flipkart.config import get_settings
+from src.data_ingestion import DataIngester
+from src.rag_chain import RAGChainBuilder
+from src.config import get_settings
 
 settings = get_settings()
 
