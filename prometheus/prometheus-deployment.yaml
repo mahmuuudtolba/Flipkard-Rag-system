@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: monitoring
+
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    
+    spec:
+      containers:
+        - name: prometheus
+          image: prom/prometheus
+          args:
+            - "--config.file=/etc/prometheus/prometheus.yml"
+          ports:
+            - containerPort: 9090
+          volumeMounts: # plugs this storage into a specific directory inside container
+            - name: config-volume
+              mountPath: /etc/prometheus
+
+
+      volumes:
+        - names: config-volume # define a storage to the entire pod
+          ConfigMap:
+            name: prometheus-config # tell k8s where data came from
+  
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus-service 
+  namespace: monitoring
+
+spec:
+  selector:
+    app: prometheus   # Finds all Pods in this namespace with the label "app: prometheus"
+  
+  ports:
+    - protocol: TCP   
+      port: 9090      # The Service's own port. Other pods in the cluster connect to this port.
+      targetPort: 9090 # The port the application is listening on INSIDE the container.
+      nodePort: 32001 # The port on the physical Node to access the service from outside.
+
+  type: NodePort 

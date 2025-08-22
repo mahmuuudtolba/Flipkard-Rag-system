@@ -1,0 +1,43 @@
+apiVersion: app/v1
+kind: Deployment # A Deployment manages pods
+metadata:
+  name: flask-app # the name of the deployment
+  labels:  
+    app: flask # labels help identify/select objects
+
+spec:
+  replicas: 1 # Number of pods to keep running
+  selector:
+    matchLabels:
+      app: flask # Must match the labels inside the pod template
+  
+  template:
+    metadata:
+      labels:
+        app: flask  # Pod label (must match the selector above)
+
+    spec:
+      containers:
+        - name: flask-container
+          image: flask-app:latest # The container image (from Docker Hub or registry)
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5000
+
+          envFrom:
+            - secretRef:
+              name : llmops-secrets
+---
+apiVersion: v1
+kind: Service # defining this is a service
+metadata:
+  name: flask-service # name of the services
+spec:
+  type: LoadBalancer
+  selector:
+    app: flask # Forward traffic only to Pods with this label
+  ports:
+    - protocol: TCP
+      port: 80 # The port the Service exposes to the outside world
+      targetPort: 5000 # The port inside the Pod (Flask app container)
+
