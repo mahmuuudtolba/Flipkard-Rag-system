@@ -8,6 +8,11 @@ from pydantic_settings import BaseSettings , SettingsConfigDict
 
 
 class Settings(BaseSettings):
+
+
+    APP_NAME : str
+    APP_VERSION : str
+
     GROQ_API_KEY: str
     HUGGINGFACE_HUB_TOKEN: str
 
@@ -16,8 +21,8 @@ class Settings(BaseSettings):
     ASTRA_DB_APPLICATION_TOKEN: str
     ASTRA_DB_KEYSPACE: str
 
-    EMBEDDING_MODEL: str = "BAAI/bge-base-en-v1.5"
-    RAG_MODEL: str = "llama-3.1-8b-instant"
+    EMBEDDING_MODEL: str 
+    RAG_MODEL: str 
 
     model_config = SettingsConfigDict(env_file='.env')
 
