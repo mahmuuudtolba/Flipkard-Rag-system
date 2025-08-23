@@ -29,8 +29,8 @@ spec:
 
 
       volumes:
-        - names: config-volume # define a storage to the entire pod
-          ConfigMap:
+        - name: config-volume # define a storage to the entire pod
+          configMap:
             name: prometheus-config # tell k8s where data came from
   
 
