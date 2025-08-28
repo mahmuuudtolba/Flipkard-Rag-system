@@ -2,8 +2,13 @@ from groq import Groq
 from typing import List , Dict , Any , Optional
 from dataclasses import dataclass
 from src.config import get_settings
+import asyncio
+from src.database import get_db_connection
+from src.utils.logger import get_logger
+from src.utils.custom_exception import CustomException
 
 settings = get_settings()
+logger = get_logger(__name__)
 
 @dataclass
 class ChatMessage:
@@ -17,125 +22,171 @@ class RAGChainBuilder:
         self.vector_store = vector_store
         self.client = Groq(api_key=settings.GROQ_API_KEY )
         self.model = settings.RAG_MODEL
-        self.history_store = {}
 
 
-    def get_chat_history(self , session_id:str) -> List[ChatMessage]:
+
+    async def get_chat_history(self , session_id:str) -> List[ChatMessage]:
         """ Get chat history for a session"""
-        if session_id not in self.history_store:
-            self.history_store[session_id] = []
-        return self.history_store[session_id]
+        async with get_db_connection() as conn:
+            try:
+                logger.info(f"Getting chat history for session: {session_id}")
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "SELECT role, content FROM chat_history WHERE session_id = %s ORDER BY created_at ASC",
+                        (session_id,)
+                    )
+                    rows = await cur.fetchall()
+                    history = [ChatMessage(role=row[0], content=row[1]) for row in rows]
+                    return history
+            except Exception as e:
+                logger.error(f"Error getting chat history for session: {session_id}")
+                raise CustomException(f"Failed to get chat history for session: {session_id}", e)
 
-    def rewrite_query_with_context(self , query:str , chat_history: List[ChatMessage]) -> str:
+
+    async def rewrite_query_with_context(self , query:str , chat_history: List[ChatMessage]) -> str:
         """Rewrite user query to be standalone using chat history"""
         if not chat_history:
             return query
-        
-        system_prompt = """You are a query rewriter. Your ONLY task is to take the chat history + user's latest question and rewrite the user's question into a self-contained, standalone question.
-Do NOT answer the question. Do NOT add extra details. Output ONLY the rewritten question."""
-        
-        # Build messages consistently (last 6 messages for context)
-        messages = [{"role": "system", "content": system_prompt}]
-        
-        # Add recent chat history as proper messages
-        recent_history = chat_history[-6:]
-        for msg in recent_history:
-            messages.append({"role": msg.role, "content": msg.content})
-        
-        # Add current query
-        messages.append({"role": "user", "content": f"Please rewrite this question to be standalone: {query}"})
-        
-        try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=0.1,
-                max_tokens=200
-            )
-            rewritten_query = response.choices[0].message.content.strip()
-            print(f"🔄 Original: {query}")
-            print(f"🔄 Rewritten: {rewritten_query}")
-            return rewritten_query
-        except Exception as e:
-            print(f"❌ Error rewriting query: {e}")
-            return query  
+        def _call_llm():
+            system_prompt = """You are a query rewriter. Your ONLY task is to take the chat history + user's latest question and rewrite the user's question into a self-contained, standalone question.
+    Do NOT answer the question. Do NOT add extra details. Output ONLY the rewritten question."""
+            
+            messages = [{"role": "system", "content": system_prompt}]
+            
+            recent_history = chat_history[-6:]
+            for msg in recent_history:
+                messages.append({"role": msg.role, "content": msg.content})
+            
+            messages.append({"role": "user", "content": f"Please rewrite this question to be standalone: {query}"})
+            
+            try:
+                logger.info("Rewriting query with context")
+                response = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    temperature=0.1,
+                    max_tokens=200
+                )
+                rewritten_query = response.choices[0].message.content.strip()
+                logger.info(f"Original query: {query}")
+                logger.info(f"Rewritten query: {rewritten_query}")
+                return rewritten_query
+            except Exception as e:
+                logger.error("Error rewriting query")
+                raise CustomException("Failed to rewrite query", e)
+            
+        response = await asyncio.to_thread(_call_llm)
+        return response
 
-    def retrieve_documents(self , query:str) -> List[str]:
-        """Retrieve relevant documents"""
-        try:
-            retriever = self.vector_store.as_retriever(search_kwargs={"k": 3})
-            docs = retriever.invoke(query)
-            doc_texts = [doc.page_content for doc in docs]
-            print(f"📄 Retrieved {len(doc_texts)} documents")
-            return doc_texts
-        except Exception as e:
-            print(f"❌ Error retrieving documents: {e}")
-            return []
-        
+    async def retrieve_documents(self, query: str) -> List[str]:
+        """Retrieve relevant documents asynchronously"""
+        def _retrieve():
+            try:
+                logger.info(f"Retrieving documents for query: {query}")
+                retriever = self.vector_store.as_retriever(search_kwargs={"k": 3})
+                docs = retriever.invoke(query)  # blocking call
+                doc_texts = [doc.page_content for doc in docs]
+                logger.info(f"Retrieved {len(doc_texts)} documents")
+                return doc_texts
+            except Exception as e:
+                logger.error(f"Error retrieving documents for query: {query}")
+                raise CustomException(f"Failed to retrieve documents for query: {query}", e)
 
-    def generate_answer(self , query:str , context_docs: List[str] , chat_history: List[ChatMessage]) -> str:
-        """Generate answer using retrieved context"""
-        context = "\n\n".join([f"Document {i+1}: {doc}" for i, doc in enumerate(context_docs)])
-
-        recent_history = chat_history[-4:]
-        history_messages = []
-        for msg in recent_history:
-            history_messages.append(
-                {
-                    "role":msg.role , "content": msg.content
-                }
-            )
+        return await asyncio.to_thread(_retrieve)
 
 
-        system_prompt = f"""You're an e-commerce bot answering product-related queries using reviews and titles.
-        Stick to context. Be concise and helpful.
+    async def generate_answer(self, query: str, context_docs: List[str], chat_history: List[ChatMessage]) -> str:
+        """Generate answer using retrieved context asynchronously"""
 
-        CONTEXT:
-        {context}"""
+        def _generate():
+            context = "\n\n".join([f"Document {i+1}: {doc}" for i, doc in enumerate(context_docs)])
 
-        messages = [{"role": "system", "content": system_prompt}]
-        messages.extend(history_messages)
-        messages.append({"role": "user", "content": query})
+            recent_history = chat_history[-4:]
+            history_messages = [{"role": msg.role, "content": msg.content} for msg in recent_history]
 
-        try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=0.1,
-                max_tokens=500
-            )
-            answer = response.choices[0].message.content.strip()
-            print(f"✅ Generated answer: {answer[:100]}...")
-            return answer
-        except Exception as e:
-            print(f"❌ Error generating answer: {e}")
-            return "Sorry, I encountered an error while generating the response."
-        
+            system_prompt = f"""You're an e-commerce bot answering product-related queries using reviews and titles.
+            Stick to context. Be concise and helpful.
 
-    def chat(self , query:str ,  session_id: str = "default") -> str:
+            CONTEXT:
+            {context}"""
+
+            messages = [{"role": "system", "content": system_prompt}]
+            messages.extend(history_messages)
+            messages.append({"role": "user", "content": query})
+
+            try:
+                logger.info("Generating answer")
+                response = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    temperature=0.1,
+                    max_tokens=500
+                )
+                answer = response.choices[0].message.content.strip()
+                logger.info(f"Generated answer: {answer[:100]}...")
+                return answer
+            except Exception as e:
+                logger.error("Error generating answer")
+                raise CustomException("Failed to generate answer", e)
+
+        return await asyncio.to_thread(_generate)
+
+    async def chat(self , query:str ,  session_id: str = "default") -> str:
         """Main chat method - simple and debuggable"""
-        chat_history = self.get_chat_history(session_id)
-        standalone_query = self.rewrite_query_with_context(query , chat_history)
-        context_docs = self.retrieve_documents(standalone_query)
-        answer = self.generate_answer(query , context_docs , chat_history)
+        chat_history = await self.get_chat_history(session_id)
+        standalone_query = await self.rewrite_query_with_context(query , chat_history)
+        context_docs = await self.retrieve_documents(standalone_query)
+        answer = await self.generate_answer(query , context_docs , chat_history)
 
-        chat_history.append(ChatMessage(role="user", content=query))
-        chat_history.append(ChatMessage(role="assistant", content=answer))
-
-        if len(chat_history)>20:
-            chat_history = chat_history[-20:]
-            self.history_store[session_id] = chat_history
-
+        async with get_db_connection() as conn:
+            try:
+                logger.info(f"Saving chat history for session: {session_id}")
+                async with conn.cursor() as cur:
+                    await  cur.execute(
+                        "INSERT INTO chat_history (session_id, role, content) VALUES (%s, %s, %s)",
+                        (session_id, "user", query)
+                    )
+                    await cur.execute(
+                        "INSERT INTO chat_history (session_id, role, content) VALUES (%s, %s, %s)",
+                        (session_id, "assistant", answer)
+                    )
+                    await conn.commit()
+                    # Truncate history
+                    await cur.execute("SELECT COUNT(*) FROM chat_history WHERE session_id = %s", (session_id,))
+                    count = (await cur.fetchone())[0]
+                    if count > 5:
+                        logger.info(f"Truncating chat history for session: {session_id}")
+                        await cur.execute('''
+                            DELETE FROM chat_history
+                            WHERE id IN (
+                                SELECT id FROM chat_history
+                                WHERE session_id = %s
+                                ORDER BY created_at ASC
+                                LIMIT %s
+                            )
+                        ''', (session_id, count - 5))
+                        await conn.commit()
+            except Exception as e:
+                logger.error(f"Error saving chat history for session: {session_id}")
+                raise CustomException(f"Failed to save chat history for session: {session_id}", e)
 
         return answer
     
-    def clear_history(self, session_id: str = "default"):
+    async def clear_history(self, session_id: str = "default"):
         """Clear chat history for a session"""
-        if session_id in self.history_store:
-            del self.chat_histories[session_id]
-            print(f"🧹 Cleared history for session: {session_id}")
+        async with get_db_connection() as conn:
+            try:
+                logger.info(f"Clearing chat history for session: {session_id}")
+                async with conn.cursor() as cur:
+                    await cur.execute("DELETE FROM chat_history WHERE session_id = %s", (session_id,))
+                    await conn.commit()
+                    logger.info(f"Cleared history for session: {session_id}")
+            except Exception as e:
+                logger.error(f"Error clearing chat history for session: {session_id}")
+                raise CustomException(f"Failed to clear chat history for session: {session_id}", e)
+
     
-    def get_history(self, session_id: str = "default") -> List[Dict[str, str]]:
+    async def get_history(self, session_id: str = "default") -> List[Dict[str, str]]:
         """Get chat history as list of dicts"""
-        history = self.get_chat_history(session_id)
+        history = await self.get_chat_history(session_id)
         return [{"role": msg.role, "content": msg.content} for msg in history]

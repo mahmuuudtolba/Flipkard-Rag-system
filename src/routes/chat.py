@@ -1,8 +1,11 @@
 from fastapi import FastAPI , APIRouter , Request
 from src.config import Settings , get_settings
-from src.routes.schemes.chat import ChatRequest , ChatResponse  
+from src.routes.schemes.chat import ChatRequest , ChatResponse, ErrorResponse
 from prometheus_client import Counter, generate_latest
+from src.utils.logger import get_logger
+from src.utils.custom_exception import CustomException
 
+logger = get_logger(__name__)
 
 chat_router = APIRouter(
     prefix = "/api/v1",
@@ -31,12 +34,13 @@ async def clear_chat_history(session_id: str , request  :Request):
     """Clear chat history for a session"""
     
     try:
+        logger.info(f"Clearing chat history for session: {session_id}")
         rag_chain =  request.app.state.rag_chain 
-        rag_chain.clear_history(session_id)
+        await rag_chain.clear_history(session_id)
         return {"message": f"Chat history cleared for session {session_id}", "status": "success"}
     except Exception as e:
-        print(f"❌ Error clearing history: {e}")
-        return {"error": "Failed to clear history", "status": "error"}
+        logger.error(f"Error clearing history for session: {session_id}")
+        raise CustomException(f"Failed to clear history for session: {session_id}", e)
 
 @chat_router.get("/chat/{session_id}/history")
 async def get_chat_history(session_id: str , request  :Request):
@@ -44,28 +48,26 @@ async def get_chat_history(session_id: str , request  :Request):
 
     
     try:
+        logger.info(f"Getting chat history for session: {session_id}")
         rag_chain =  request.app.state.rag_chain 
-        history = rag_chain.get_history(session_id)
+        history = await rag_chain.get_history(session_id)
         return {"history": history, "session_id": session_id, "status": "success"}
     except Exception as e:
-        print(f"❌ Error getting history: {e}")
-        return {"error": "Failed to get history", "status": "error"}
+        logger.error(f"Error getting history for session: {session_id}")
+        raise CustomException(f"Failed to get history for session: {session_id}", e)
     
 
 @chat_router.post("/chat")
 async def chat(chat_request: ChatRequest , request  :Request ):
     try:
+        logger.info(f"Processing chat request for session: {chat_request.session_id}")
         rag_chain =  request.app.state.rag_chain 
-        response = rag_chain.chat(query=chat_request.message, session_id=chat_request.session_id)
+        response = await rag_chain.chat(query=chat_request.message, session_id=chat_request.session_id)
         REQUEST_COUNTER.inc()
         return ChatResponse(
             response=response,
             session_id=chat_request.session_id
         )
     except Exception as e:
-        print(f"❌ Error processing chat request: {e}")
-        return Exception(
-            error="Internal server error occurred"
-        )
-    
-
+        logger.error(f"Error processing chat request for session: {chat_request.session_id}")
+        raise CustomException(f"Failed to process chat request for session: {chat_request.session_id}", e)

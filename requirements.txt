@@ -1,5 +1,4 @@
 langchain==0.3.27
-langchain-astradb==0.6.0
 langchain-huggingface==0.3.1
 langchain-groq==0.3.7
 langchain-community==0.3.27
@@ -9,6 +8,8 @@ python-dotenv==1.1.1
 pandas==2.3.1
 fastapi==0.116.1
 prometheus_client==0.22.1
-python-dotenv==1.1.1
 pydantic-settings==2.10.1
 uvicorn==0.35.0
+psycopg[binary]==3.2.3
+langchain-postgres==0.0.15
+pgvector==0.3.0
