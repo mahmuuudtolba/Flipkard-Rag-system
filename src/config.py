@@ -28,7 +28,10 @@ class Settings(BaseSettings):
     POSTGRES_PASSWORD: str
     POSTGRES_HOST: str
     POSTGRES_PORT: str
-    POSTGRES_DB: str 
+    POSTGRES_DB: str
+    
+    # JWT Authentication settings
+    JWT_SECRET_KEY: str
 
     model_config = SettingsConfigDict(env_file='.env')
 

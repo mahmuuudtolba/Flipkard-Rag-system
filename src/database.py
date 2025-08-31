@@ -2,7 +2,7 @@ from psycopg_pool import AsyncConnectionPool
 from src.config import get_settings
 from src.utils.custom_exception import CustomException
 from src.utils.logger import get_logger
-import asyncio
+
 
 
 logger = get_logger(__name__)
@@ -41,6 +41,28 @@ async def enable_pgvector():
         
 
 
+async def create_users_table():
+    async with get_db_connection() as conn:
+        try:
+            logger.info("Creating users table")
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS users(
+                        id SERIAL PRIMARY KEY,
+                        username VARCHAR(255) UNIQUE NOT NULL,
+                        email VARCHAR(255) UNIQUE NOT NULL,
+                        password_hash VARCHAR(255) NOT NULL,
+                        is_active BOOLEAN DEFAULT TRUE,
+                        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+        except Exception as e:
+            logger.error("Error while creating users table")
+            raise CustomException("Failed to create users table", e)
+
 async def create_chat_history_table():
     async with get_db_connection() as conn:
         try:
@@ -51,6 +73,7 @@ async def create_chat_history_table():
                     """
                     CREATE TABLE IF NOT EXISTS chat_history(
                         id SERIAL PRIMARY KEY,
+                        user_id INTEGER REFERENCES users(id),
                         session_id VARCHAR(255) NOT NULL,
                         role VARCHAR(255) NOT NULL,
                         content TEXT NOT NULL,

@@ -18,3 +18,7 @@ async def home(app_settings:Settings = Depends(get_settings)):
 
     return {"APP_NAME" : APP_NAME ,
             "APP_VERSION" : APP_VERSION}
+
+
+
+

@@ -1,5 +1,5 @@
 from groq import Groq
-from typing import List , Dict , Any , Optional
+from typing import List , Dict 
 from dataclasses import dataclass
 from src.config import get_settings
 import asyncio
@@ -25,15 +25,15 @@ class RAGChainBuilder:
 
 
 
-    async def get_chat_history(self , session_id:str) -> List[ChatMessage]:
-        """ Get chat history for a session"""
+    async def get_chat_history(self, session_id: str, user_id: int) -> List[ChatMessage]:
+        """ Get chat history for a session and user"""
         async with get_db_connection() as conn:
             try:
-                logger.info(f"Getting chat history for session: {session_id}")
+                logger.info(f"Getting chat history for session: {session_id} and user: {user_id}")
                 async with conn.cursor() as cur:
                     await cur.execute(
-                        "SELECT role, content FROM chat_history WHERE session_id = %s ORDER BY created_at ASC",
-                        (session_id,)
+                        "SELECT role, content FROM chat_history WHERE session_id = %s AND user_id = %s ORDER BY created_at ASC",
+                        (session_id, user_id)
                     )
                     rows = await cur.fetchall()
                     history = [ChatMessage(role=row[0], content=row[1]) for row in rows]
@@ -131,24 +131,27 @@ class RAGChainBuilder:
 
         return await asyncio.to_thread(_generate)
 
-    async def chat(self , query:str ,  session_id: str = "default") -> str:
+    async def chat(self, query: str, session_id: str = "default", user_id: int = None) -> str:
         """Main chat method - simple and debuggable"""
-        chat_history = await self.get_chat_history(session_id)
-        standalone_query = await self.rewrite_query_with_context(query , chat_history)
+        if user_id is None:
+            raise CustomException("User ID is required for chat")
+            
+        chat_history = await self.get_chat_history(session_id, user_id)
+        standalone_query = await self.rewrite_query_with_context(query, chat_history)
         context_docs = await self.retrieve_documents(standalone_query)
-        answer = await self.generate_answer(query , context_docs , chat_history)
+        answer = await self.generate_answer(query, context_docs, chat_history)
 
         async with get_db_connection() as conn:
             try:
                 logger.info(f"Saving chat history for session: {session_id}")
                 async with conn.cursor() as cur:
-                    await  cur.execute(
-                        "INSERT INTO chat_history (session_id, role, content) VALUES (%s, %s, %s)",
-                        (session_id, "user", query)
+                    await cur.execute(
+                        "INSERT INTO chat_history (user_id, session_id, role, content) VALUES (%s, %s, %s, %s)",
+                        (user_id, session_id, "user", query)
                     )
                     await cur.execute(
-                        "INSERT INTO chat_history (session_id, role, content) VALUES (%s, %s, %s)",
-                        (session_id, "assistant", answer)
+                        "INSERT INTO chat_history (user_id, session_id, role, content) VALUES (%s, %s, %s, %s)",
+                        (user_id, session_id, "assistant", answer)
                     )
                     await conn.commit()
                     # Truncate history
@@ -160,11 +163,11 @@ class RAGChainBuilder:
                             DELETE FROM chat_history
                             WHERE id IN (
                                 SELECT id FROM chat_history
-                                WHERE session_id = %s
+                                WHERE session_id = %s AND user_id = %s
                                 ORDER BY created_at ASC
                                 LIMIT %s
                             )
-                        ''', (session_id, count - 5))
+                        ''', (session_id, user_id, count - 5))
                         await conn.commit()
             except Exception as e:
                 logger.error(f"Error saving chat history for session: {session_id}")
@@ -172,13 +175,19 @@ class RAGChainBuilder:
 
         return answer
     
-    async def clear_history(self, session_id: str = "default"):
-        """Clear chat history for a session"""
+    async def clear_history(self, session_id: str = "default", user_id: int = None):
+        """Clear chat history for a session and user"""
+        if user_id is None:
+            raise CustomException("User ID is required to clear history")
+            
         async with get_db_connection() as conn:
             try:
-                logger.info(f"Clearing chat history for session: {session_id}")
+                logger.info(f"Clearing chat history for session: {session_id} and user: {user_id}")
                 async with conn.cursor() as cur:
-                    await cur.execute("DELETE FROM chat_history WHERE session_id = %s", (session_id,))
+                    await cur.execute(
+                        "DELETE FROM chat_history WHERE session_id = %s AND user_id = %s",
+                        (session_id, user_id)
+                    )
                     await conn.commit()
                     logger.info(f"Cleared history for session: {session_id}")
             except Exception as e:
