@@ -14,6 +14,8 @@ A simple chatbot that answers product questions using Flipkart reviews. It combi
 ### How It Works
 1. Product reviews are turned into vectors (numbers) using embeddings and stored in PostgreSQL.
 2. Chat history is also stored in PostgreSQL.
+
+
 3. When you ask a question, the app finds the most relevant reviews from PostgreSQL.
 4. The AI model reads those reviews and your chat history to generate a concise answer.
 
